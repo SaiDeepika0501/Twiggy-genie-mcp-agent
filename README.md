@@ -96,3 +96,15 @@ Running `python -m evals.run_evals --limit 25 --db-path eval_twiggy.db`:
    - `GEMINI_API_KEY`
    - `GEMINI_MODEL` (default: `gemini-3.8-flash`)
 4. Deploy and verify `GET /health` returns `{"status": "ok"}`. *(Note: Render's ephemeral filesystem resets local SQLite files across restarts/deploys unless backed by a persistent disk or external database.)*
+
+
+## Feature Status
+
+- **Web UI & Streaming Chat:** Working (`/`, `POST /api/agent/chat/stream` with SSE events).
+- **MCP Server & Auth:** Working (`/mcp` via Streamable HTTP with Bearer tokens from `/api/eval/token` or `/api/auth/login`).
+- **Policy Guardrails & Order Flow:** Working (diet, allergen, and budget checks; cart, preview with `confirmation_id`, placement, tracking, and cancellation).
+- **Evaluation Harness:** Working (`evals/run_evals.py` on `eval_twiggy.db`).
+
+## AI Usage Log
+
+- Used AI assistance during development and deployment to help structure documentation, debug Render/MCP setup issues (pinning `mcp<2` and configuring transport host settings), and verify MCP tool flows.

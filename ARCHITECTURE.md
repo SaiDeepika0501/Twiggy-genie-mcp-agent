@@ -6,7 +6,7 @@ Twiggy Genie separates **LLM reasoning** (`app/agent.py`) from **deterministic p
 
 ## Component Breakdown
 
-### 1. Entrypoint & Lifespan (`main.py`)
+### 1. Entrypoint & Lifespan (`app/main.py`)
 - Uses an `asynccontextmanager` `lifespan` hook to seed the dataset on startup and run the MCP session manager alongside FastAPI.
 - Exposes auth (`/api/auth/signup`, `/api/auth/login`, `/api/eval/token`, `/api/me`), commerce (`/api/cart`, `/api/orders/preview`, `/api/orders/place`, `/api/orders/{order_id}`, `/api/orders/{order_id}/cancel`), streaming chat (`/api/agent/chat/stream`), health (`/health`), and static frontend (`/`) endpoints.
 - Mounts the Streamable HTTP MCP ASGI app under `/mcp` with per-user Bearer authentication.
@@ -36,3 +36,52 @@ Twiggy Genie separates **LLM reasoning** (`app/agent.py`) from **deterministic p
 - **Process & Port:** Render injects `$PORT` at runtime; start Uvicorn with `uvicorn main:app --host 0.0.0.0 --port $PORT`.
 - **Timeouts & Retries:** Multi-tool turns can take several seconds per step; configure `GEMINI_TIMEOUT_MS` appropriately and handle transient `429`/`503`/`504` responses cleanly.
 - **State Persistence:** Local SQLite files on Render web instances reset on redeploy/restart; attach a Persistent Disk or migrate to managed PostgreSQL if durable state across restarts is required.
+
+
+
+## Architecture Diagram
+
+
+[ Browser / Web UI ]        [ MCP Client (Inspector/IDE) ]
+  (frontend/index.html)               |
+         |                            | (Bearer Token)
+         v                            v
+   POST /api/agent/chat/stream     /mcp (Streamable HTTP)
+         \                            /
+          +-----> [ FastAPI ] <------+
+                      |
+       +--------------+--------------+
+       |                             |
+       v                             v
+[ app/agent.py ]             [ app/commerce.py ]
+(Gemini tool loop)           (Cart, ETA, Orders)
+                                     |
+                          +----------+----------+
+                          |                     |
+                          v                     v
+                   [ app/policy.py ]      [ app/db.py ]
+                   (Diet/Allergen/Budget)  (SQLite DB)
+
+
+
+Data Model (SQLite):
+
+users: Stores user accounts, city, delivery address, dietary preference, allergens list, budget, and hashed credentials/tokens.
+
+restaurants: Stores seeded restaurant details, cuisine, city, rating, and preparation time.
+
+dishes: Stores menu items linked to restaurants, including price, dietary tags, and allergen info.
+
+carts: Stores active per-user cart items before checkout.
+
+order_previews: Stores validated cart snapshots with a server-side confirmation_id and expiration time.
+
+orders: Stores placed orders, itemized totals, and status (PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED or CANCELLED).
+
+Trade-offs:
+
+SQLite vs. PostgreSQL: SQLite keeps local setup, testing, and evals (eval_twiggy.db) zero-config and fast. The trade-off is that on Render's free tier, local SQLite resets on redeploy/restart unless a persistent disk or PostgreSQL is attached.
+
+Pinning mcp<2 vs. migrating to MCP v2: Pinning mcp>=1.2.0,<2 keeps FastMCP stable and working with our existing server code without rewriting transport signatures for v2.
+
+Deterministic policy checks vs. LLM-only filtering: Enforcing diet, allergen, and budget rules in app/policy.py adds a small amount of backend code, but guarantees unsafe items can never be added to a cart even if the LLM hallucinates or encounters a prompt injection.
