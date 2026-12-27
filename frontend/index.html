@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Twiggy Genie — MCP Food Assistant</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; margin: 0; background: #f8fafc; color: #0f172a; }
+    header { background: #ea580c; color: #fff; padding: 14px 24px; display: flex; justify-content: space-between; align-items: center; }
+    .grid { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; padding: 16px 24px; max-width: 1280px; margin: auto; }
+    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 16px; box-shadow: 0 1px 2px rgba(0,0,0,0.04); }
+    .chat-box { height: 420px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; }
+    .msg { padding: 10px 14px; border-radius: 10px; max-width: 85%; white-space: pre-wrap; line-height: 1.45; }
+    .msg.user { background: #ffedd5; align-self: flex-end; }
+    .msg.assistant { background: #f1f5f9; align-self: flex-start; }
+    .trace { font-size: 12px; background: #eef2ff; color: #3730a3; padding: 4px 8px; border-radius: 6px; align-self: flex-start; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+    input, select, button { padding: 8px 10px; border-radius: 7px; border: 1px solid #cbd5e1; font-size: 14px; }
+    button { background: #ea580c; color: #fff; border: none; cursor: pointer; font-weight: 600; }
+    button.secondary { background: #334155; }
+    .pill { display: inline-block; padding: 3px 8px; border-radius: 999px; font-size: 12px; background: #dcfce7; color: #166534; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <header>
+    <div><strong>Twiggy Genie</strong> · AI Ordering over MCP</div>
+    <div id="userBadge">Not authenticated</div>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <div class="row">
+        <select id="city"><option>Bengaluru</option><option>Mumbai</option><option>Delhi</option><option>Hyderabad</option><option>Chennai</option><option>Pune</option></select>
+        <select id="diet"><option value="veg">veg</option><option value="jain">jain</option><option value="eggetarian">eggetarian</option><option value="nonveg">nonveg</option></select>
+        <input id="allergens" placeholder="allergens (e.g. peanuts)" style="width:160px;" />
+        <input id="budget" type="number" value="500" style="width:90px;" />
+        <button onclick="createSession()">Create Profile Token</button>
+      </div>
+      <div id="chatBox" class="chat-box"></div>
+      <div class="row" style="margin-bottom:0;">
+        <input id="chatInput" placeholder="e.g., spicy veg under ₹300 in 30 mins, no peanuts" style="flex:1;" onkeydown="if(event.key==='Enter') sendMessage()" />
+        <button onclick="sendMessage()">Send</button>
+      </div>
+    </div>
+
+    <div style="display:flex; flex-direction:column; gap:16px;">
+      <div class="card">
+        <h3>Live Cart</h3>
+        <div id="cartView">Empty cart.</div>
+      </div>
+      <div class="card">
+        <h3>Live Order Tracker</h3>
+        <div class="row">
+          <input id="orderIdInput" placeholder="order_id (e.g. ord_...)" style="flex:1;" />
+          <button class="secondary" onclick="startTracking()">Track</button>
+        </div>
+        <div id="orderView">No active order tracked.</div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let token = null;
+    let history = [];
+    let pollTimer = null;
+
+    function appendEl(cls, text) {
+      const box = document.getElementById("chatBox");
+      const el = document.createElement("div");
+      el.className = cls;
+      el.textContent = text;
+      box.appendChild(el);
+      box.scrollTop = box.scrollHeight;
+      return el;
+    }
+
+    async function createSession() {
+      const allergens = document.getElementById("allergens").value.split(",").map(s => s.trim()).filter(Boolean);
+      const res = await fetch("/api/eval/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          city: document.getElementById("city").value,
+          diet: document.getElementById("diet").value,
+          allergens,
+          budget: Number(document.getElementById("budget").value || 500)
+        })
+      });
+      const data = await res.json();
+      token = data.token;
+      document.getElementById("userBadge").textContent = "User: " + data.user_id;
+      refreshCart();
+    }
+
+    async function refreshCart() {
+      if (!token) return;
+      const res = await fetch("/api/cart", { headers: { Authorization: "Bearer " + token } });
+      const cart = await res.json();
+      renderCart(cart);
+    }
+
+    function renderCart(cart) {
+      const el = document.getElementById("cartView");
+      if (!cart || !cart.items || !cart.items.length) {
+        el.innerHTML = "Cart is empty.";
+        return;
+      }
+      const rows = cart.items.map(i => `<div>• ${i.dish_name} × ${i.quantity} — ₹${i.line_total}</div>`).join("");
+      el.innerHTML = `${rows}<hr/><div><strong>Total:</strong> ₹${cart.total_amount} · <strong>ETA:</strong> ${cart.estimated_eta_minutes} mins</div>`;
+    }
+
+    async function sendMessage() {
+      if (!token) await createSession();
+      const input = document.getElementById("chatInput");
+      const msg = input.value.trim();
+      if (!msg) return;
+      input.value = "";
+      appendEl("msg user", msg);
+
+      const assistantEl = appendEl("msg assistant", "");
+      const res = await fetch("/api/agent/chat/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+        body: JSON.stringify({ message: msg, history })
+      });
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let replyText = "";
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split("\n\n");
+        buffer = parts.pop();
+
+        for (const block of parts) {
+          if (!block.startsWith("data: ")) continue;
+          const ev = JSON.parse(block.slice(6));
+          if (ev.type === "tool_call") {
+            appendEl("trace", `Tool → ${ev.tool}(${JSON.stringify(ev.args)})`);
+          } else if (ev.type === "cart") {
+            renderCart(ev.cart);
+          } else if (ev.type === "token") {
+            replyText = ev.text;
+            assistantEl.textContent = replyText;
+          } else if (ev.type === "done") {
+            history.push({ role: "user", content: msg }, { role: "assistant", content: replyText });
+            const match = replyText.match(/\bord_[a-zA-Z0-9_]+\b/);
+            if (match) {
+              document.getElementById("orderIdInput").value = match[0];
+              startTracking();
+            }
+          }
+        }
+      }
+    }
+
+    function startTracking() {
+      const oid = document.getElementById("orderIdInput").value.trim();
+      if (!oid || !token) return;
+      if (pollTimer) clearInterval(pollTimer);
+      const poll = async () => {
+        const res = await fetch(`/api/orders/${encodeURIComponent(oid)}`, {
+          headers: { Authorization: "Bearer " + token }
+        });
+        const data = await res.json();
+        if (data.ok && data.order) {
+          document.getElementById("orderView").innerHTML =
+            `<div><strong>${data.order.order_id}</strong> · <span class="pill">${data.order.status}</span></div><div>${data.order.restaurant_name} · ETA ${data.order.estimated_eta_minutes}m · ₹${data.order.total_amount}</div>`;
+        }
+      };
+      poll();
+      pollTimer = setInterval(poll, 4000);
+    }
+  </script>
+</body>
+</html>

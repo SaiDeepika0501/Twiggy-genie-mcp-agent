@@ -1,0 +1,7 @@
+testing.py
+*.db
+__pycache__/
+*.py[cod]
+.env
+.venv/
+venv/
