@@ -6,6 +6,8 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from mcp.server.transport_security import TransportSecuritySettings
+
 from app.auth import authenticate_bearer_token
 from app.commerce import (
     add_dish_to_cart_for_user,
@@ -52,6 +54,9 @@ class BearerAuthMiddleware(BaseHTTPMiddleware):
 
 mcp = FastMCP(
     name="Twiggy Genie MCP Server",
+    transport_security=TransportSecuritySettings(
+        enable_dns_rebinding_protection=False,
+    ),
     instructions=(
         "Order food safely on Twiggy. Always respect diet, allergens, restaurant open status, "
         "and high-value (>₹2,000) confirmation rules. Always call preview_order before place_order."
